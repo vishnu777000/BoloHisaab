@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -29,6 +30,7 @@ class _VoiceAssistantScreenState extends ConsumerState<VoiceAssistantScreen> {
   VoiceStage _stage = VoiceStage.ready;
   bool _sttAvailable = false;
   bool _processingStarted = false;
+  Timer? _endSpeechTimer;
   Map<String, dynamic>? _parsed;
   String _queryAnswer = '';
   String _errorMsg = '';
@@ -39,34 +41,47 @@ class _VoiceAssistantScreenState extends ConsumerState<VoiceAssistantScreen> {
     _initSpeech();
   }
 
+  void _handleSpeechStatus(String status) {
+    if (!mounted) return;
+    if ((status == 'done' || status == 'notListening') &&
+        _stage == VoiceStage.listening &&
+        !_processingStarted) {
+      // Wait 700ms on Android because onResults often arrives right after onEndOfSpeech/notListening
+      _endSpeechTimer?.cancel();
+      _endSpeechTimer = Timer(const Duration(milliseconds: 700), () {
+        if (!mounted || _stage != VoiceStage.listening || _processingStarted) return;
+        final spoken = _textCtrl.text.trim();
+        if (spoken.isNotEmpty) {
+          _processText(spoken);
+        } else {
+          setState(() {
+            _stage = VoiceStage.ready;
+            _errorMsg = 'No speech detected. Speak clearly or type below.';
+          });
+        }
+      });
+    }
+  }
+
+  void _handleSpeechError(dynamic err) {
+    if (!mounted) return;
+    _endSpeechTimer?.cancel();
+    final spoken = _textCtrl.text.trim();
+    if (spoken.isNotEmpty && !_processingStarted) {
+      _processText(spoken);
+    } else {
+      setState(() {
+        _stage = VoiceStage.ready;
+        _errorMsg = 'Mic error (${err.errorMsg}). Try speaking again or type below.';
+      });
+    }
+  }
+
   Future<void> _initSpeech() async {
     try {
       _sttAvailable = await _stt.initialize(
-        onStatus: (status) {
-          if (!mounted) return;
-          if ((status == 'done' || status == 'notListening') &&
-              _stage == VoiceStage.listening &&
-              !_processingStarted) {
-            final spoken = _textCtrl.text.trim();
-            if (spoken.isNotEmpty) {
-              _processText(spoken);
-            } else {
-              setState(() => _stage = VoiceStage.ready);
-            }
-          }
-        },
-        onError: (err) {
-          if (!mounted) return;
-          final spoken = _textCtrl.text.trim();
-          if (spoken.isNotEmpty && !_processingStarted) {
-            _processText(spoken);
-          } else {
-            setState(() {
-              _stage = VoiceStage.ready;
-              _errorMsg = err.errorMsg;
-            });
-          }
-        },
+        onStatus: _handleSpeechStatus,
+        onError: _handleSpeechError,
       );
       if (mounted) setState(() {});
     } catch (_) {}
@@ -74,6 +89,7 @@ class _VoiceAssistantScreenState extends ConsumerState<VoiceAssistantScreen> {
 
   @override
   void dispose() {
+    _endSpeechTimer?.cancel();
     _stt.stop();
     _tts.stop();
     _textCtrl.dispose();
@@ -115,31 +131,8 @@ class _VoiceAssistantScreenState extends ConsumerState<VoiceAssistantScreen> {
 
     if (!_sttAvailable) {
       _sttAvailable = await _stt.initialize(
-        onStatus: (status) {
-          if (!mounted) return;
-          if ((status == 'done' || status == 'notListening') &&
-              _stage == VoiceStage.listening &&
-              !_processingStarted) {
-            final spoken = _textCtrl.text.trim();
-            if (spoken.isNotEmpty) {
-              _processText(spoken);
-            } else {
-              setState(() => _stage = VoiceStage.ready);
-            }
-          }
-        },
-        onError: (err) {
-          if (!mounted) return;
-          final spoken = _textCtrl.text.trim();
-          if (spoken.isNotEmpty && !_processingStarted) {
-            _processText(spoken);
-          } else {
-            setState(() {
-              _stage = VoiceStage.ready;
-              _errorMsg = 'Mic error (${err.errorMsg}). Try speaking again or type below.';
-            });
-          }
-        },
+        onStatus: _handleSpeechStatus,
+        onError: _handleSpeechError,
       );
       if (!_sttAvailable) {
         setState(() => _errorMsg = 'Speech recognition unavailable. Check Microphone permission & Google app on your phone.');
@@ -147,6 +140,7 @@ class _VoiceAssistantScreenState extends ConsumerState<VoiceAssistantScreen> {
       }
     }
 
+    _endSpeechTimer?.cancel();
     _textCtrl.clear();
     _processingStarted = false;
     setState(() {
@@ -155,9 +149,14 @@ class _VoiceAssistantScreenState extends ConsumerState<VoiceAssistantScreen> {
     });
 
     try {
+      String targetLocale = _speechLocale(lang);
+      final locales = await _stt.locales();
+      if (locales.isNotEmpty && !locales.any((l) => l.localeId.toLowerCase().replaceAll('_', '-') == targetLocale.toLowerCase())) {
+        targetLocale = 'en-IN';
+      }
       await _stt.listen(
         listenOptions: SpeechListenOptions(
-          localeId: _speechLocale(lang),
+          localeId: targetLocale,
           listenFor: const Duration(seconds: 30),
           pauseFor: const Duration(seconds: 3),
           partialResults: true,
@@ -166,8 +165,11 @@ class _VoiceAssistantScreenState extends ConsumerState<VoiceAssistantScreen> {
         onResult: (result) {
           if (!mounted) return;
           final words = result.recognizedWords.trim();
-          setState(() => _textCtrl.text = words);
+          if (words.isNotEmpty) {
+            setState(() => _textCtrl.text = words);
+          }
           if (result.finalResult && words.isNotEmpty && !_processingStarted) {
+            _endSpeechTimer?.cancel();
             _stt.stop();
             _processText(words);
           }

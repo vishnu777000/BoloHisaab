@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../app/config/app_config.dart';
@@ -19,23 +20,30 @@ class AuthRepository {
   }
 
   Future<Map<String, dynamic>> signInWithGoogle() async {
-    final googleSignIn = GoogleSignIn(
-      scopes: ['email', 'profile'],
-      serverClientId: AppConfig.googleServerClientId.isNotEmpty ? AppConfig.googleServerClientId : null,
-    );
-    final account = await googleSignIn.signIn();
-    if (account == null) {
-      throw Exception('Google sign-in cancelled');
+    try {
+      final googleSignIn = GoogleSignIn(
+        scopes: ['email', 'profile'],
+        serverClientId: AppConfig.googleServerClientId.isNotEmpty ? AppConfig.googleServerClientId : null,
+      );
+      final account = await googleSignIn.signIn();
+      if (account == null) {
+        throw Exception('Google sign-in cancelled');
+      }
+      final auth = await account.authentication;
+      final idToken = auth.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        throw Exception('Google ID token missing. Verify Web Client ID (--dart-define=GOOGLE_CLIENT_ID=...) and Android SHA-1 in Google Cloud Console.');
+      }
+      final res = await DioClient.instance.post('/auth/google', data: {'id_token': idToken});
+      final data = Map<String, dynamic>.from(DioClient.unwrap(res) as Map);
+      await _persistSession(data['token'].toString(), Map<String, dynamic>.from(data['user'] as Map));
+      return data;
+    } on PlatformException catch (e) {
+      if ((e.message ?? '').contains('10:')) {
+        throw Exception('Google Sign-In config error (code 10): Add your Android app SHA-1 fingerprint to Google Cloud Console.');
+      }
+      throw Exception('Google Sign-In failed: ${e.message ?? e.code}');
     }
-    final auth = await account.authentication;
-    final idToken = auth.idToken;
-    if (idToken == null || idToken.isEmpty) {
-      throw Exception('Google ID token unavailable. Pass --dart-define=GOOGLE_CLIENT_ID=... when building.');
-    }
-    final res = await DioClient.instance.post('/auth/google', data: {'id_token': idToken});
-    final data = Map<String, dynamic>.from(DioClient.unwrap(res) as Map);
-    await _persistSession(data['token'].toString(), Map<String, dynamic>.from(data['user'] as Map));
-    return data;
   }
 
   Future<Map<String, dynamic>> register(Map<String, dynamic> payload) async {
@@ -82,6 +90,9 @@ class AuthRepository {
   Future<void> logout() async {
     try {
       await DioClient.instance.post('/auth/logout');
+    } catch (_) {}
+    try {
+      await GoogleSignIn().signOut();
     } catch (_) {}
     await SecureStorageService.clearToken();
     final prefs = await SharedPreferences.getInstance();

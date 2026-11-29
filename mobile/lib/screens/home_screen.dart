@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../core/api/dio_client.dart';
 import '../core/constants.dart';
 import '../core/formatters.dart';
@@ -37,6 +39,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       _loading = true;
       _error = null;
     });
+    final prefs = await SharedPreferences.getInstance();
     try {
       final results = await Future.wait([
         DioClient.instance.get('/analytics/summary'),
@@ -53,20 +56,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       final sum = Map<String, dynamic>.from(DioClient.unwrap(results[0]) as Map);
       final ent = DioClient.unwrap(results[1]);
       final pay = DioClient.unwrap(results[2]);
+      final entList = ent is Map ? (ent['entries'] as List<dynamic>? ?? []) : [];
+      final payList = pay is Map ? (pay['payments'] as List<dynamic>? ?? []) : [];
+
+      await prefs.setString('bh_cached_summary', jsonEncode(sum));
+      await prefs.setString('bh_cached_ledger', jsonEncode(entList));
 
       setState(() {
         _summary = sum;
-        _entries = ent is Map ? (ent['entries'] as List<dynamic>? ?? []) : [];
-        _payments = pay is Map ? (pay['payments'] as List<dynamic>? ?? []) : [];
+        _entries = entList;
+        _payments = payList;
         _unreadCount = (notif is Map ? (notif['unread_count'] as num?)?.toInt() : 0) ?? 0;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = DioClient.extractError(e);
-        _loading = false;
-      });
+      final cachedSum = prefs.getString('bh_cached_summary');
+      final cachedEnt = prefs.getString('bh_cached_ledger');
+      if (cachedSum != null && mounted) {
+        setState(() {
+          _summary = jsonDecode(cachedSum) as Map<String, dynamic>;
+          _entries = cachedEnt != null ? (jsonDecode(cachedEnt) as List<dynamic>) : [];
+          _loading = false;
+        });
+      } else if (mounted) {
+        setState(() {
+          _error = DioClient.extractError(e);
+          _loading = false;
+        });
+      }
     }
   }
 

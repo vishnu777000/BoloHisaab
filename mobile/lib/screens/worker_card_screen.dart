@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 import '../core/api/dio_client.dart';
 import '../core/formatters.dart';
 import '../core/theme.dart';
@@ -32,17 +32,12 @@ class _WorkerCardScreenState extends State<WorkerCardScreen> {
     });
   }
 
-  Future<void> _copyStatement() async {
+  Future<void> _shareStatement() async {
     setState(() => _exporting = true);
     try {
       final res = await DioClient.instance.get('/reports/wage-statement.csv');
       final csv = res.data.toString();
-      await Clipboard.setData(ClipboardData(text: csv));
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Wage Statement (CSV) copied to clipboard!')),
-        );
-      }
+      await Share.share(csv, subject: 'BoloHisaab Wage Statement (CSV)');
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -95,21 +90,18 @@ class _WorkerCardScreenState extends State<WorkerCardScreen> {
                     ),
                     const SizedBox(height: 16),
                     ElevatedButton.icon(
-                      onPressed: _exporting ? null : _copyStatement,
-                      icon: const Icon(Icons.download_outlined),
-                      label: Text(_exporting ? 'Generating...' : 'Copy Wage Statement (CSV)'),
+                      onPressed: _exporting ? null : _shareStatement,
+                      icon: const Icon(Icons.share_outlined),
+                      label: Text(_exporting ? 'Generating...' : 'Share Wage Statement (CSV)'),
                     ),
                     const SizedBox(height: 10),
                     OutlinedButton.icon(
                       onPressed: () async {
-                        final text = 'BoloHisaab Worker ID: ${_card!['worker_code']}\nName: ${_card!['name']}\nSkill: ${_card!['work_type']}\nVerified Days: ${_card!['verified_days']}';
-                        await Clipboard.setData(ClipboardData(text: text));
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Worker profile summary copied!')));
-                        }
+                        final text = 'BoloHisaab Worker ID: ${_card!['worker_code']}\nName: ${_card!['name']}\nSkill: ${_card!['work_type']}\nVerified Days: ${_card!['verified_days']}\nDefault Daily Wage: ${Formatters.currency(_card!['daily_wage'] as num?)}';
+                        await Share.share(text, subject: 'BoloHisaab Worker Profile');
                       },
                       style: OutlinedButton.styleFrom(minimumSize: const Size(double.infinity, 48)),
-                      icon: const Icon(Icons.share_outlined),
+                      icon: const Icon(Icons.badge_outlined),
                       label: const Text('Share Digital Profile'),
                     ),
                   ],
