@@ -1,0 +1,26 @@
+# Secrets & environment files
+.env
+*.env
+!.env.example
+*.jks
+*.keystore
+key.properties
+
+# Node / Web
+node_modules/
+client/dist/
+server/data/
+*.db
+*.db-wal
+*.db-shm
+
+# Flutter / Android / iOS build artifacts
+mobile/build/
+mobile/.dart_tool/
+mobile/.flutter-plugins
+mobile/.flutter-plugins-dependencies
+mobile/android/.gradle/
+mobile/android/local.properties
+mobile/ios/Pods/
+.idea/
+.vscode/
