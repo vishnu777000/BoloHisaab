@@ -20,10 +20,13 @@ class AuthRepository {
   }
 
   Future<Map<String, dynamic>> signInWithGoogle() async {
+    if (AppConfig.googleServerClientId.isEmpty) {
+      throw Exception('Google Sign-In key is not set (GOOGLE_CLIENT_ID). Use Mobile/PIN login or Explore Demo Mode.');
+    }
     try {
       final googleSignIn = GoogleSignIn(
         scopes: ['email', 'profile'],
-        serverClientId: AppConfig.googleServerClientId.isNotEmpty ? AppConfig.googleServerClientId : null,
+        serverClientId: AppConfig.googleServerClientId,
       );
       final account = await googleSignIn.signIn();
       if (account == null) {

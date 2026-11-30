@@ -6,10 +6,7 @@
 *.keystore
 key.properties
 
-# Node / Web
-node_modules/
-client/dist/
-server/data/
+# Databases
 *.db
 *.db-wal
 *.db-shm
@@ -22,5 +19,7 @@ mobile/.flutter-plugins-dependencies
 mobile/android/.gradle/
 mobile/android/local.properties
 mobile/ios/Pods/
+
+# IDE
 .idea/
 .vscode/
