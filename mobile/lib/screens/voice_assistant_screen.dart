@@ -164,12 +164,7 @@ class _VoiceAssistantScreenState extends ConsumerState<VoiceAssistantScreen> {
     });
 
     try {
-      String targetLocale = _speechLocale(lang);
-      final locales = await _stt.locales();
-      if (locales.isNotEmpty &&
-          !locales.any((l) => l.localeId.toLowerCase().replaceAll('_', '-') == targetLocale.toLowerCase())) {
-        targetLocale = 'en-IN';
-      }
+      final targetLocale = _speechLocale(lang);
       await _stt.listen(
         listenOptions: SpeechListenOptions(
           localeId: targetLocale,
