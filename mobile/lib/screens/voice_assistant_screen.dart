@@ -30,6 +30,7 @@ class _VoiceAssistantScreenState extends ConsumerState<VoiceAssistantScreen> {
   VoiceStage _stage = VoiceStage.ready;
   bool _sttAvailable = false;
   bool _processingStarted = false;
+  double _soundLevel = 0.0;
   Timer? _endSpeechTimer;
   Map<String, dynamic>? _parsed;
   String _queryAnswer = '';
@@ -69,12 +70,24 @@ class _VoiceAssistantScreenState extends ConsumerState<VoiceAssistantScreen> {
     final spoken = _textCtrl.text.trim();
     if (spoken.isNotEmpty && !_processingStarted) {
       _processText(spoken);
-    } else {
-      setState(() {
-        _stage = VoiceStage.ready;
-        _errorMsg = 'Mic error (${err.errorMsg}). Try speaking again or type below.';
-      });
+      return;
     }
+    final code = err.errorMsg?.toString() ?? 'unknown';
+    String friendly;
+    if (code.contains('timeout') || code.contains('no_match')) {
+      friendly = 'Didn\'t hear speech in time. Tap Mic and speak clearly right away, or type below.';
+    } else if (code.contains('permission')) {
+      friendly = 'Microphone permission denied. Please enable Microphone in Phone Settings → Apps → BoloHisaab.';
+    } else if (code.contains('network')) {
+      friendly = 'Speech recognition needs internet or an offline voice pack. You can also type below.';
+    } else {
+      friendly = 'Mic error ($code). Tap Mic to try again or type below.';
+    }
+    setState(() {
+      _stage = VoiceStage.ready;
+      _soundLevel = 0.0;
+      _errorMsg = friendly;
+    });
   }
 
   Future<void> _initSpeech() async {
@@ -141,27 +154,37 @@ class _VoiceAssistantScreenState extends ConsumerState<VoiceAssistantScreen> {
     }
 
     _endSpeechTimer?.cancel();
+    await _tts.stop(); // Release audio focus before opening mic on Android
     _textCtrl.clear();
     _processingStarted = false;
     setState(() {
       _errorMsg = '';
+      _soundLevel = 0.0;
       _stage = VoiceStage.listening;
     });
 
     try {
       String targetLocale = _speechLocale(lang);
       final locales = await _stt.locales();
-      if (locales.isNotEmpty && !locales.any((l) => l.localeId.toLowerCase().replaceAll('_', '-') == targetLocale.toLowerCase())) {
+      if (locales.isNotEmpty &&
+          !locales.any((l) => l.localeId.toLowerCase().replaceAll('_', '-') == targetLocale.toLowerCase())) {
         targetLocale = 'en-IN';
       }
       await _stt.listen(
         listenOptions: SpeechListenOptions(
           localeId: targetLocale,
-          listenFor: const Duration(seconds: 30),
-          pauseFor: const Duration(seconds: 3),
+          listenFor: const Duration(seconds: 45),
+          pauseFor: const Duration(seconds: 8),
+          listenMode: ListenMode.dictation,
           partialResults: true,
+          onDevice: false,
           cancelOnError: false,
         ),
+        onSoundLevelChange: (level) {
+          if (mounted && _stage == VoiceStage.listening) {
+            setState(() => _soundLevel = level.clamp(0.0, 10.0));
+          }
+        },
         onResult: (result) {
           if (!mounted) return;
           final words = result.recognizedWords.trim();
@@ -462,9 +485,10 @@ class _VoiceAssistantScreenState extends ConsumerState<VoiceAssistantScreen> {
         Center(
           child: GestureDetector(
             onTap: isProcessing ? null : _toggleMic,
-            child: Container(
-              width: 136,
-              height: 136,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              width: isListening ? 136 + (_soundLevel * 2.5) : 136,
+              height: isListening ? 136 + (_soundLevel * 2.5) : 136,
               decoration: BoxDecoration(shape: BoxShape.circle, color: isListening ? AppColors.dangerLight : AppColors.primaryLight),
               child: Center(
                 child: Container(
