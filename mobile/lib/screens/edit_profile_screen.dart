@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../core/api/dio_client.dart';
 import '../core/theme.dart';
 import '../features/auth/providers/auth_provider.dart';
+import '../widgets/location_picker_field.dart';
 
 class EditProfileScreen extends ConsumerStatefulWidget {
   const EditProfileScreen({super.key});
@@ -70,7 +71,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
           const SizedBox(height: 14),
           TextField(controller: _workTypeCtrl, decoration: const InputDecoration(labelText: 'Type of Work')),
           const SizedBox(height: 14),
-          TextField(controller: _locationCtrl, decoration: const InputDecoration(labelText: 'Location')),
+          LocationPickerField(controller: _locationCtrl, label: 'Location / City & Area'),
           const SizedBox(height: 14),
           TextField(controller: _wageCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Default Daily Wage (₹)')),
           const SizedBox(height: 24),

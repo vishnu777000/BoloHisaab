@@ -6,6 +6,7 @@ import '../core/formatters.dart';
 import '../core/theme.dart';
 import '../features/auth/providers/auth_provider.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/location_picker_field.dart';
 
 class ContractorDashboardScreen extends ConsumerStatefulWidget {
   const ContractorDashboardScreen({super.key});
@@ -68,7 +69,11 @@ class _ContractorDashboardScreenState extends ConsumerState<ContractorDashboardS
           children: [
             TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Project / Site Name')),
             const SizedBox(height: 10),
-            TextField(controller: locCtrl, decoration: const InputDecoration(labelText: 'Location')),
+            LocationPickerField(
+              controller: locCtrl,
+              label: 'Site Location',
+              defaultCity: ref.read(authProvider).user?['location']?.toString(),
+            ),
             const SizedBox(height: 10),
             TextField(controller: budgetCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Budget (₹)')),
           ],

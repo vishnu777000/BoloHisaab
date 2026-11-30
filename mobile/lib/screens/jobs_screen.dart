@@ -5,6 +5,7 @@ import '../core/formatters.dart';
 import '../core/theme.dart';
 import '../features/auth/providers/auth_provider.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/location_picker_field.dart';
 
 class JobsScreen extends ConsumerStatefulWidget {
   const JobsScreen({super.key});
@@ -18,19 +19,30 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
   List<Map<String, dynamic>> _jobs = [];
   List<Map<String, dynamic>> _apps = [];
   String _search = '';
+  final TextEditingController _locFilterCtrl = TextEditingController();
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
+    _locFilterCtrl.text = ref.read(authProvider).user?['location']?.toString() ?? '';
     _load();
+  }
+
+  @override
+  void dispose() {
+    _locFilterCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
+      final qp = <String, dynamic>{};
+      if (_search.isNotEmpty) qp['skill'] = _search;
+      if (_locFilterCtrl.text.trim().isNotEmpty) qp['location'] = _locFilterCtrl.text.trim();
       final results = await Future.wait([
-        DioClient.instance.get('/jobs', queryParameters: _search.isNotEmpty ? {'skill': _search} : null),
+        DioClient.instance.get('/jobs', queryParameters: qp.isNotEmpty ? qp : null),
         DioClient.instance.get('/jobs/my-applications'),
       ]);
       final jRaw = DioClient.unwrap(results[0]);
@@ -75,7 +87,11 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
             const SizedBox(height: 8),
             TextField(controller: skillCtrl, decoration: const InputDecoration(labelText: 'Skill Required', hintText: 'e.g. Mason, Electrician')),
             const SizedBox(height: 8),
-            TextField(controller: locCtrl, decoration: const InputDecoration(labelText: 'Location', hintText: 'City / Area')),
+            LocationPickerField(
+              controller: locCtrl,
+              label: 'Location / Area',
+              defaultCity: ref.read(authProvider).user?['location']?.toString(),
+            ),
             const SizedBox(height: 8),
             TextField(controller: wageCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Daily Wage (₹)', hintText: 'e.g. 700')),
           ],
@@ -139,6 +155,13 @@ class _JobsScreenState extends ConsumerState<JobsScreen> {
                     isDense: true,
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
                   ),
+                ),
+                const SizedBox(height: 8),
+                LocationPickerField(
+                  controller: _locFilterCtrl,
+                  label: 'Filter by City / Area',
+                  defaultCity: ref.read(authProvider).user?['location']?.toString(),
+                  onChanged: (_) => _load(),
                 ),
               ],
             ),

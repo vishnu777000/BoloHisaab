@@ -175,12 +175,15 @@ Return ONLY valid JSON with:
 }
 
 var (
-	reTimeRange = regexp.MustCompile(`(?i)(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:to|se|and|–|-|నుండి)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?`)
-	reHours     = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|ghante|గంటలు)`)
-	reWage      = regexp.MustCompile(`(?i)(?:wage|daily wage|rate|dihadi|కూలీ|రోజు కూలీ)[^\d]{0,20}(?:₹|rs\.?|rupees?)?\s*(\d[\d,]*)`)
-	reReceived  = regexp.MustCompile(`(?i)(?:received|paid me|paid|got|mile|mila|అందుకున్నాను|వచ్చాయి)[^\d]{0,20}(?:₹|rs\.?|rupees?)?\s*(\d[\d,]*)`)
-	reAdvance   = regexp.MustCompile(`(?i)(?:advance|peshgi|అడ్వాన్స్)[^\d]{0,20}(?:₹|rs\.?|rupees?)?\s*(\d[\d,]*)`)
-	reAnyMoney  = regexp.MustCompile(`(?:₹|rs\.?|rupees?|రూపాయలు|रुपये)\s*(\d[\d,]*)|(\d[\d,]*)\s*(?:₹|rs\.?|rupees?|రూపాయలు|रुपये)`)
+	reTimeRange = regexp.MustCompile(`(?i)(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:to|se|and|–|-|నుండి|से|முதல்|ರಿಂದ|पासून|থেকে|થી|മുതൽ)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?`)
+	reHours     = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|ghante|గంటలు|घंटे|மணி|ಗಂಟೆ|तास|ঘণ্টা|કલાક|മണിക്കൂർ)`)
+	reWage      = regexp.MustCompile(`(?i)(?:wage|daily wage|rate|dihadi|kooli|కూలీ|రోజు కూలీ|दिहाड़ी|मजदूरी|கூலி|ಸಂಬಳ|मजुरी|মজুরি|મજૂરી|കൂലി)[^\d]{0,20}(?:₹|rs\.?|rupees?|రూపాయలు|रुपये|ரூபாய்|ರೂಪಾಯಿ|टাকা|રૂપિયા|രൂപ)?\s*(\d[\d,]*)`)
+	reWageRev   = regexp.MustCompile(`(?i)(\d[\d,]*)\s*(?:₹|rs\.?|rupees?|రూపాయలు|रुपये|ரூபாய்|ರೂಪಾಯಿ|टাকা|રૂપિયા|രൂപ)?\s*(?:wage|daily wage|dihadi|kooli|కూలీ|दिहाड़ी|मजदूरी|கூலி|मजुरी)`)
+	reReceived  = regexp.MustCompile(`(?i)(?:received|paid me|paid|got|mile|mila|అందుకున్నాను|వచ్చాయి|వచ్చింది|ఇచ్చారు|मिले|मिला|दिए|பெற்றேன்|கொடுத்தார்|ಪಡೆದೆ|मिळाले|পেয়েছি|મળ્યા|ലഭിച്ചു)[^\d]{0,20}(?:₹|rs\.?|rupees?|రూపాయలు|रुपये|ரூபாய்|ರೂಪಾಯಿ|টাকা|રૂપિયા|രൂപ)?\s*(\d[\d,]*)`)
+	reRecvRev   = regexp.MustCompile(`(?i)(\d[\d,]*)\s*(?:₹|rs\.?|rupees?|రూపాయలు|रुपये|ரூபாய்|ರೂಪಾಯಿ|টাকা|રૂપિયા|രൂപ)?\s*(?:received|paid|mile|mila|అందుకున్నాను|వచ్చాయి|వచ్చింది|ఇచ్చారు|मिले|मिला|दिए|பெற்றேன்|ಪಡೆದೆ|मिळाले|পেয়েছি|મળ્યા|ലഭിച്ചു)`)
+	reAdvance   = regexp.MustCompile(`(?i)(?:advance|peshgi|అడ్వాన్స్|एडवांस|அட்வான்ஸ்|ಮುಂಗಡ|उचल|অগ্রিম|એડવાન્સ|അഡ്വാൻസ്)[^\d]{0,20}(?:₹|rs\.?|rupees?)?\s*(\d[\d,]*)`)
+	reAnyMoney  = regexp.MustCompile(`(?:₹|rs\.?|rupees?|రూపాయలు|रुपये|ரூபாய்|ರೂಪಾಯಿ|টাকা|રૂપિયા|രൂപ)\s*(\d[\d,]*)|(\d[\d,]*)\s*(?:₹|rs\.?|rupees?|రూపాయలు|रुपये|ரூபாய்|ರೂಪಾಯಿ|টাকা|રૂપિયા|രൂപ)`)
+	reLargeNum  = regexp.MustCompile(`\b(\d{2,6})\b`)
 )
 
 func extractDeterministic(text, lang string, now time.Time) VoiceResult {
@@ -246,16 +249,25 @@ func extractDeterministic(text, lang string, now time.Time) VoiceResult {
 		}
 	}
 
-	// Wage & received
-	if m := reWage.FindStringSubmatch(text); len(m) > 1 {
-		res.Entities.AgreedWage = parseMoney(m[1])
-	}
+	// Wage & received (supports both "wage 600" and "600 kooli" / "600 రూపాయలు కూలీ")
+	recvMatch := ""
 	if m := reReceived.FindStringSubmatch(text); len(m) > 1 {
 		res.Entities.AmountReceived = parseMoney(m[1])
+		recvMatch = m[1]
+	} else if m := reRecvRev.FindStringSubmatch(text); len(m) > 1 {
+		res.Entities.AmountReceived = parseMoney(m[1])
+		recvMatch = m[1]
+	}
+	if m := reWageRev.FindStringSubmatch(text); len(m) > 1 && parseMoney(m[1]) >= 50 {
+		res.Entities.AgreedWage = parseMoney(m[1])
+	} else if m := reWage.FindStringSubmatch(text); len(m) > 1 && m[1] != recvMatch {
+		res.Entities.AgreedWage = parseMoney(m[1])
 	}
 
 	hasWorkCue := strings.Contains(lower, "work") || strings.Contains(lower, "kaam") || strings.Contains(lower, "site") ||
-		strings.Contains(text, "పని") || strings.Contains(text, "काम") || res.Entities.AgreedWage > 0
+		strings.Contains(text, "పని") || strings.Contains(text, "काम") || strings.Contains(text, "வேலை") ||
+		strings.Contains(text, "ಕೆಲಸ") || strings.Contains(text, "কাজ") || strings.Contains(text, "કામ") ||
+		strings.Contains(text, "ജോലി") || res.Entities.AgreedWage > 0
 
 	if !hasWorkCue && (res.Entities.AmountReceived > 0 || findFirstMoney(text) > 0) {
 		res.Intent = "record_payment"
@@ -268,8 +280,15 @@ func extractDeterministic(text, lang string, now time.Time) VoiceResult {
 	}
 
 	res.Intent = "record_work"
+	// Fallback: extract all money-sized numbers (>= 50) in order
 	if res.Entities.AgreedWage == 0 {
-		res.Entities.AgreedWage = findFirstMoney(text)
+		nums := findAllMoneyNumbers(text)
+		if len(nums) >= 1 {
+			res.Entities.AgreedWage = nums[0]
+		}
+		if len(nums) >= 2 && res.Entities.AmountReceived == 0 {
+			res.Entities.AmountReceived = nums[1]
+		}
 	}
 	return res
 }
@@ -354,7 +373,32 @@ func findFirstMoney(text string) int64 {
 			return parseMoney(m[2])
 		}
 	}
+	nums := findAllMoneyNumbers(text)
+	if len(nums) > 0 {
+		return nums[0]
+	}
 	return 0
+}
+
+func findAllMoneyNumbers(text string) []int64 {
+	matches := reAllMoneyOrNums(text)
+	var out []int64
+	for _, v := range matches {
+		if v >= 50 {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func reAllMoneyOrNums(text string) []int64 {
+	var res []int64
+	for _, m := range reLargeNum.FindAllString(strings.ReplaceAll(text, ",", ""), -1) {
+		if v, err := strconv.ParseInt(m, 10, 64); err == nil {
+			res = append(res, v)
+		}
+	}
+	return res
 }
 
 func to24h(hStr, mStr, ampm string, isEnd bool) string {

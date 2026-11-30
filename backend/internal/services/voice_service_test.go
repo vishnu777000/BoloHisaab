@@ -53,4 +53,18 @@ func TestVoiceServiceDeterministic(t *testing.T) {
 			t.Fatalf("expected clarification when wage is missing")
 		}
 	})
+
+	t.Run("telugu natural work with reversed wage and received", func(t *testing.T) {
+		res := vs.Process(context.Background(), "నేను ఈరోజు 8 నుండి 5 వరకు పని చేశాను 600 రూపాయలు కూలీ 400 ఇచ్చారు", "te", now)
+		if res.Intent != "record_work" || res.Entities.AgreedWage != 600 || res.Entities.AmountReceived != 400 || res.Entities.Outstanding != 200 {
+			t.Fatalf("unexpected telugu extraction: %+v", res.Entities)
+		}
+	})
+
+	t.Run("hindi natural work with two numbers", func(t *testing.T) {
+		res := vs.Process(context.Background(), "मैंने आज काम किया 700 रुपये 500 मिले", "hi", now)
+		if res.Intent != "record_work" || res.Entities.AgreedWage != 700 || res.Entities.AmountReceived != 500 || res.Entities.Outstanding != 200 {
+			t.Fatalf("unexpected hindi extraction: %+v", res.Entities)
+		}
+	})
 }
