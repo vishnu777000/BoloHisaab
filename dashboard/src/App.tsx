@@ -1,9 +1,37 @@
 import React, { useEffect, useState } from 'react';
 import { apiFetch, clearSession, getToken, setSession } from './api';
+import LandingPage from './LandingPage';
+import AdminApp from './AdminApp';
 
 type Tab = 'overview' | 'workers' | 'worksites' | 'agreements' | 'verifications';
 
 export default function App() {
+  const [route, setRoute] = useState<string>(() => window.location.pathname || '/');
+
+  useEffect(() => {
+    const onPop = () => setRoute(window.location.pathname || '/');
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  function navigate(path: string) {
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, '', path);
+      setRoute(path);
+    }
+  }
+
+  if (route.startsWith('/admin')) {
+    return <AdminApp onBack={() => navigate('/')} />;
+  }
+  if (route === '/' || route === '') {
+    return <LandingPage onNavigate={navigate} />;
+  }
+
+  return <EmployerPortal onHome={() => navigate('/')} />;
+}
+
+function EmployerPortal({ onHome }: { onHome: () => void }) {
   const [authed, setAuthed] = useState<boolean>(!!getToken());
   const [isRegister, setIsRegister] = useState(false);
   const [name, setName] = useState('');
@@ -224,6 +252,7 @@ export default function App() {
           >
             {isRegister ? 'Already have an account? Sign In' : 'New here? Create Employer / Contractor Account'}
           </button>
+          <button className="btn-outline" type="button" onClick={onHome}>Back to Landing Page</button>
         </form>
       </div>
     );

@@ -40,6 +40,10 @@ func main() {
 	slog.Info("database connected and migrations applied")
 
 	authRepo := &repository.AuthRepository{Pool: pool}
+	adminRepo := &repository.AdminRepository{Pool: pool}
+	_ = adminRepo.EnsureBootstrapSuperAdmin(ctx)
+	adminAuthH := &handlers.AdminAuthHandler{Pool: pool, Cfg: cfg, Repo: adminRepo}
+	adminV2H := &handlers.AdminV2Handler{Pool: pool, Repo: adminRepo}
 	authH := &handlers.AuthHandler{Pool: pool, Cfg: cfg, AuthRepo: authRepo}
 	attV2H := &handlers.AttendanceV2Handler{Pool: pool}
 	orgV2H := &handlers.OrgV2Handler{Pool: pool}
@@ -75,6 +79,31 @@ func main() {
 			"status":    "healthy",
 			"timestamp": time.Now().UTC().Format(time.RFC3339),
 		})
+	})
+
+	// Dedicated Admin Control Center routes (completely separated from worker/employer auth)
+	r.Post("/api/admin/auth/login", adminAuthH.Login)
+	r.Post("/api/admin/auth/refresh", adminAuthH.Refresh)
+	r.Group(func(ar chi.Router) {
+		ar.Use(middleware.AdminAuthJWT(cfg.JWTSecret, pool))
+
+		ar.Post("/api/admin/auth/logout", adminAuthH.Logout)
+		ar.Get("/api/admin/auth/me", adminAuthH.Me)
+
+		ar.Get("/api/admin/dashboard/overview", adminV2H.Overview)
+		ar.Get("/api/admin/dashboard/analytics", adminV2H.Analytics)
+		ar.Get("/api/admin/users", adminV2H.ListUsers)
+		ar.Get("/api/admin/users/{id}", adminV2H.GetUserDetail)
+		ar.With(middleware.RequireAdminRole("super_admin", "admin")).Patch("/api/admin/users/{id}", adminV2H.UpdateUser)
+		ar.With(middleware.RequireAdminRole("super_admin", "admin")).Patch("/api/admin/users/{id}/status", adminV2H.UpdateUserStatus)
+		ar.With(middleware.RequireAdminRole("super_admin")).Delete("/api/admin/users/{id}", adminV2H.PermanentDeleteUser)
+
+		ar.Get("/api/admin/work-records", adminV2H.ListWorkRecords)
+		ar.Get("/api/admin/disputes", adminV2H.ListDisputes)
+		ar.With(middleware.RequireAdminRole("super_admin", "admin", "support_admin")).Patch("/api/admin/disputes/{id}", adminV2H.UpdateDispute)
+		ar.Get("/api/admin/support/tickets", adminV2H.ListSupportTickets)
+		ar.With(middleware.RequireAdminRole("super_admin", "admin", "support_admin")).Patch("/api/admin/support/tickets/{id}", adminV2H.UpdateSupportTicket)
+		ar.Get("/api/admin/audit-logs", adminV2H.ListAuditLogs)
 	})
 
 	// Public Auth routes (mounted on both /api and /api/v1 for compatibility)
