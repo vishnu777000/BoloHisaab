@@ -30,6 +30,8 @@ import '../screens/jobs_screen.dart';
 import '../screens/tasks_screen.dart';
 import '../screens/safety_screen.dart';
 import '../screens/worker_card_screen.dart';
+import '../screens/ai_insights_screen.dart';
+import '../screens/disputes_screen.dart';
 
 final appRouter = GoRouter(
   initialLocation: '/',
@@ -105,5 +107,7 @@ final appRouter = GoRouter(
     GoRoute(path: '/notifications', builder: (_, _) => const NotificationsScreen()),
     GoRoute(path: '/profile/edit', builder: (_, _) => const EditProfileScreen()),
     GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
+    GoRoute(path: '/ai-insights', builder: (_, _) => const AIInsightsScreen()),
+    GoRoute(path: '/disputes', builder: (_, _) => const DisputesScreen()),
   ],
 );

@@ -1,0 +1,160 @@
+openapi: 3.0.3
+info:
+  title: BoloHisaab 2.0 API
+  version: 2.0.0
+  description: Voice-first workforce management, wage transparency, and khata platform API.
+servers:
+  - url: http://localhost:8080
+    description: Local Go API server
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+security:
+  - BearerAuth: []
+paths:
+  /api/health:
+    get:
+      summary: Health check
+      security: []
+      responses:
+        '200': { description: Service healthy }
+  /api/v1/auth/register:
+    post:
+      summary: Register user account
+      security: []
+      responses:
+        '201': { description: Token, refresh_token, and user profile }
+  /api/v1/auth/login:
+    post:
+      summary: Login with phone and password
+      security: []
+      responses:
+        '200': { description: Token, refresh_token, and user profile }
+  /api/v1/auth/refresh:
+    post:
+      summary: Rotate refresh token and issue new JWT
+      security: []
+      responses:
+        '200': { description: Fresh JWT and rotated refresh_token }
+  /api/v1/auth/logout:
+    post:
+      summary: Revoke active user sessions
+      responses:
+        '200': { description: Logged out }
+  /api/v1/users/me:
+    delete:
+      summary: Deactivate account and revoke sessions
+      responses:
+        '200': { description: Account deactivated }
+  /api/v1/users/me/export:
+    get:
+      summary: Export personal profile and record counts
+      responses:
+        '200': { description: Export JSON }
+  /api/v1/attendance/check-in:
+    post:
+      summary: Worker daily check-in (idempotent via client_sync_id)
+      responses:
+        '201': { description: Shift checked in }
+  /api/v1/attendance/check-out:
+    post:
+      summary: Worker daily check-out with automatic overtime calculation
+      responses:
+        '200': { description: Shift checked out }
+  /api/v1/attendance/history:
+    get:
+      summary: Worker shift check-in/out history
+      responses:
+        '200': { description: Shift logs and totals }
+  /api/v1/organizations:
+    get:
+      summary: List organizations for authenticated user
+      responses:
+        '200': { description: Organizations list }
+    post:
+      summary: Create employer, contractor, or company organization
+      responses:
+        '201': { description: Organization created }
+  /api/v1/organizations/{id}/invite:
+    post:
+      summary: Invite or add member by phone with org role and daily wage
+      responses:
+        '201': { description: Member added }
+  /api/v1/organizations/{id}/worksites:
+    get:
+      summary: List worksites in organization
+      responses:
+        '200': { description: Worksites list }
+    post:
+      summary: Create worksite in organization
+      responses:
+        '201': { description: Worksite created }
+  /api/v1/wage-agreements:
+    get:
+      summary: List wage agreements
+      responses:
+        '200': { description: Wage agreements }
+    post:
+      summary: Create daily, hourly, piece, or task wage agreement
+      responses:
+        '201': { description: Wage agreement created }
+  /api/v1/work-entries/{id}/confirm:
+    post:
+      summary: Employer confirms work entry and records wage_accrual financial event
+      responses:
+        '200': { description: Confirmed }
+  /api/v1/work-entries/{id}/dispute:
+    post:
+      summary: Employer flags work entry as disputed
+      responses:
+        '200': { description: Disputed }
+  /api/v1/work-entries/{id}/correct:
+    post:
+      summary: Apply auditable wage correction with reason
+      responses:
+        '200': { description: Correction logged }
+  /api/v1/ai/assistant:
+    post:
+      summary: Ask natural-language question backed by PostgreSQL facts
+      responses:
+        '200': { description: Answer and verified database facts }
+  /api/v1/ai/documents:
+    get:
+      summary: List extracted documents
+      responses:
+        '200': { description: Documents list }
+    post:
+      summary: Extract date, amount, and employer from receipt/slip text
+      responses:
+        '201': { description: Extraction pending user review }
+  /api/v1/ai/anomalies:
+    get:
+      summary: Detect duplicate entries, unusual hours, and wage variance
+      responses:
+        '200': { description: Anomalies list }
+  /api/v1/ai/forecast:
+    get:
+      summary: Estimate 7-day and 30-day earnings from historical workdays
+      responses:
+        '200': { description: Labeled earnings estimate }
+  /api/v1/disputes:
+    get:
+      summary: List wage and payment discrepancy reports
+      responses:
+        '200': { description: Disputes list }
+    post:
+      summary: Submit new wage or payment discrepancy report
+      responses:
+        '201': { description: Dispute opened }
+  /api/v1/workers/me/consent:
+    get:
+      summary: Get worker profile/history sharing consent settings
+      responses:
+        '200': { description: Consent settings }
+    put:
+      summary: Update worker sharing consent settings
+      responses:
+        '200': { description: Consent updated }

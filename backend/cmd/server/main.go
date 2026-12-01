@@ -17,6 +17,7 @@ import (
 	"github.com/bolohisaab/backend/internal/db"
 	"github.com/bolohisaab/backend/internal/handlers"
 	"github.com/bolohisaab/backend/internal/middleware"
+	"github.com/bolohisaab/backend/internal/repository"
 	"github.com/bolohisaab/backend/internal/services"
 )
 
@@ -38,7 +39,13 @@ func main() {
 	}
 	slog.Info("database connected and migrations applied")
 
-	authH := &handlers.AuthHandler{Pool: pool, Cfg: cfg}
+	authRepo := &repository.AuthRepository{Pool: pool}
+	authH := &handlers.AuthHandler{Pool: pool, Cfg: cfg, AuthRepo: authRepo}
+	attV2H := &handlers.AttendanceV2Handler{Pool: pool}
+	orgV2H := &handlers.OrgV2Handler{Pool: pool}
+	verifV2H := &handlers.VerificationV2Handler{Pool: pool}
+	aiV2H := &handlers.AIV2Handler{Pool: pool}
+	disputeV2H := &handlers.DisputeV2Handler{Pool: pool}
 	workH := &handlers.WorkHandler{Pool: pool}
 	payH := &handlers.PaymentHandler{Pool: pool}
 	contractorH := &handlers.ContractorHandler{Pool: pool}
@@ -70,22 +77,71 @@ func main() {
 		})
 	})
 
-	// Public Auth routes
-	r.Post("/api/auth/register", authH.Register)
-	r.Post("/api/auth/login", authH.Login)
-	r.Post("/api/auth/pin-login", authH.LoginWithPIN)
-	r.Post("/api/auth/google", authH.GoogleSignIn)
-	if cfg.EnableDemoMode {
-		r.Post("/api/auth/demo", authH.DemoLogin)
+	// Public Auth routes (mounted on both /api and /api/v1 for compatibility)
+	for _, prefix := range []string{"/api", "/api/v1"} {
+		r.Post(prefix+"/auth/register", authH.Register)
+		r.Post(prefix+"/auth/login", authH.Login)
+		r.Post(prefix+"/auth/pin-login", authH.LoginWithPIN)
+		r.Post(prefix+"/auth/google", authH.GoogleSignIn)
+		r.Post(prefix+"/auth/refresh", authH.RefreshToken)
+		if cfg.EnableDemoMode {
+			r.Post(prefix+"/auth/demo", authH.DemoLogin)
+		}
 	}
 
 	// Protected routes
 	r.Group(func(pr chi.Router) {
 		pr.Use(middleware.AuthJWT(cfg.JWTSecret, pool))
 
-		pr.Post("/api/auth/logout", func(w http.ResponseWriter, r *http.Request) {
-			middleware.WriteSuccess(w, http.StatusOK, map[string]bool{"logged_out": true})
-		})
+		pr.Post("/api/auth/logout", authH.Logout)
+		pr.Post("/api/v1/auth/logout", authH.Logout)
+		pr.Delete("/api/users/me", authH.DeleteAccount)
+		pr.Delete("/api/v1/users/me", authH.DeleteAccount)
+		pr.Get("/api/users/me/export", authH.ExportMyData)
+		pr.Get("/api/v1/users/me/export", authH.ExportMyData)
+
+		// Worker daily check-in/out & attendance history (v1 + legacy compatibility)
+		pr.Post("/api/v1/attendance/check-in", attV2H.CheckIn)
+		pr.Post("/api/v1/attendance/check-out", attV2H.CheckOut)
+		pr.Get("/api/v1/attendance/history", attV2H.History)
+		pr.Post("/api/attendance/check-in", attV2H.CheckIn)
+		pr.Post("/api/attendance/check-out", attV2H.CheckOut)
+		pr.Get("/api/attendance/history", attV2H.History)
+
+		// Organizations, Worksites, Wage Agreements & Mutual Verification (v1)
+		pr.Get("/api/v1/organizations", orgV2H.ListOrganizations)
+		pr.Post("/api/v1/organizations", orgV2H.CreateOrganization)
+		pr.Get("/api/v1/organizations/{id}/members", orgV2H.ListMembers)
+		pr.Post("/api/v1/organizations/{id}/invite", orgV2H.InviteMember)
+		pr.Get("/api/v1/organizations/{id}/worksites", orgV2H.ListWorksites)
+		pr.Post("/api/v1/organizations/{id}/worksites", orgV2H.CreateWorksite)
+		pr.Get("/api/v1/organizations/{id}/analytics", orgV2H.OrgAnalytics)
+		pr.Get("/api/v1/wage-agreements", orgV2H.ListWageAgreements)
+		pr.Post("/api/v1/wage-agreements", orgV2H.CreateWageAgreement)
+
+		pr.Get("/api/v1/verifications/pending", verifV2H.ListPending)
+		pr.Post("/api/v1/work-entries/{id}/confirm", verifV2H.ConfirmEntry)
+		pr.Post("/api/v1/work-entries/{id}/dispute", verifV2H.DisputeEntry)
+		pr.Post("/api/v1/work-entries/{id}/correct", verifV2H.CorrectEntry)
+		pr.Get("/api/v1/work-entries/{id}/history", verifV2H.EntryHistory)
+
+		// AI Intelligence Suite (v1)
+		pr.Post("/api/v1/ai/assistant", aiV2H.Assistant)
+		pr.Post("/api/v1/ai/documents", aiV2H.ExtractDocument)
+		pr.Get("/api/v1/ai/documents", aiV2H.ListDocuments)
+		pr.Get("/api/v1/ai/anomalies", aiV2H.Anomalies)
+		pr.Get("/api/v1/ai/forecast", aiV2H.Forecast)
+		pr.Get("/api/v1/ai/usage", aiV2H.Usage)
+
+		// Wage Dispute Centre & Worker Portability/Consent (v1)
+		pr.Get("/api/v1/disputes", disputeV2H.ListDisputes)
+		pr.Post("/api/v1/disputes", disputeV2H.CreateDispute)
+		pr.Post("/api/v1/disputes/{id}/evidence", disputeV2H.AddEvidence)
+		pr.Put("/api/v1/disputes/{id}/status", disputeV2H.UpdateStatus)
+		pr.Get("/api/v1/workers/me/consent", disputeV2H.GetConsent)
+		pr.Put("/api/v1/workers/me/consent", disputeV2H.UpdateConsent)
+		pr.Get("/api/v1/workers/me/skills", disputeV2H.ListSkills)
+		pr.Post("/api/v1/workers/me/skills", disputeV2H.AddSkill)
 		pr.Post("/api/auth/pin", authH.SetPIN)
 		pr.Get("/api/auth/me", authH.GetProfile)
 		pr.Get("/api/users/profile", authH.GetProfile)

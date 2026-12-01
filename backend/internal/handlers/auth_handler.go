@@ -15,12 +15,14 @@ import (
 	"github.com/bolohisaab/backend/internal/config"
 	"github.com/bolohisaab/backend/internal/middleware"
 	"github.com/bolohisaab/backend/internal/models"
+	"github.com/bolohisaab/backend/internal/repository"
 	"github.com/bolohisaab/backend/internal/services"
 )
 
 type AuthHandler struct {
-	Pool *pgxpool.Pool
-	Cfg  *config.Config
+	Pool     *pgxpool.Pool
+	Cfg      *config.Config
+	AuthRepo *repository.AuthRepository
 }
 
 func (h *AuthHandler) issueToken(userID string) (string, error) {
@@ -31,6 +33,24 @@ func (h *AuthHandler) issueToken(userID string) (string, error) {
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString([]byte(h.Cfg.JWTSecret))
+}
+
+func (h *AuthHandler) respondWithSession(w http.ResponseWriter, r *http.Request, status int, u models.User, msg string) {
+	token, err := h.issueToken(u.ID)
+	if err != nil {
+		middleware.WriteError(w, http.StatusInternalServerError, "Token generation failed")
+		return
+	}
+	payload := map[string]interface{}{
+		"token": token,
+		"user":  u,
+	}
+	if h.AuthRepo != nil {
+		if rt, err := h.AuthRepo.CreateSession(r.Context(), u.ID, r.UserAgent(), 30*24*time.Hour); err == nil {
+			payload["refresh_token"] = rt
+		}
+	}
+	middleware.WriteSuccess(w, status, payload, msg)
 }
 
 func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
@@ -87,16 +107,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = json.Unmarshal(prefsRaw, &u.NotificationPreferences)
-
-	token, err := h.issueToken(u.ID)
-	if err != nil {
-		middleware.WriteError(w, http.StatusInternalServerError, "Token generation failed")
-		return
-	}
-	middleware.WriteSuccess(w, http.StatusCreated, map[string]interface{}{
-		"token": token,
-		"user":  u,
-	}, "Registration successful")
+	h.respondWithSession(w, r, http.StatusCreated, u, "Registration successful")
 }
 
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
@@ -125,16 +136,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = json.Unmarshal(prefsRaw, &u.NotificationPreferences)
-
-	token, err := h.issueToken(u.ID)
-	if err != nil {
-		middleware.WriteError(w, http.StatusInternalServerError, "Token generation failed")
-		return
-	}
-	middleware.WriteSuccess(w, http.StatusOK, map[string]interface{}{
-		"token": token,
-		"user":  u,
-	}, "Login successful")
+	h.respondWithSession(w, r, http.StatusOK, u, "Login successful")
 }
 
 func (h *AuthHandler) DemoLogin(w http.ResponseWriter, r *http.Request) {
@@ -148,49 +150,56 @@ func (h *AuthHandler) DemoLogin(w http.ResponseWriter, r *http.Request) {
 		middleware.WriteError(w, http.StatusInternalServerError, "Could not load demo profile")
 		return
 	}
-	token, err := h.issueToken(u.ID)
-	if err != nil {
-		middleware.WriteError(w, http.StatusInternalServerError, "Token generation failed")
-		return
-	}
-	middleware.WriteSuccess(w, http.StatusOK, map[string]interface{}{
-		"token": token,
-		"user":  u,
-	}, "Demo login successful")
+	h.respondWithSession(w, r, http.StatusOK, u, "Demo login successful")
 }
 
 func (h *AuthHandler) GoogleSignIn(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		IDToken string `json:"id_token"`
+		IDToken     string `json:"id_token"`
+		AccessToken string `json:"access_token"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.IDToken) == "" {
-		middleware.WriteError(w, http.StatusBadRequest, "Google id_token is required")
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (strings.TrimSpace(req.IDToken) == "" && strings.TrimSpace(req.AccessToken) == "") {
+		middleware.WriteError(w, http.StatusBadRequest, "Google id_token or access_token is required")
 		return
 	}
 
 	client := &http.Client{Timeout: 10 * time.Second}
-	verifyURL := "https://oauth2.googleapis.com/tokeninfo?id_token=" + url.QueryEscape(strings.TrimSpace(req.IDToken))
-	resp, err := client.Get(verifyURL)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		middleware.WriteError(w, http.StatusUnauthorized, "Invalid Google ID token")
-		return
-	}
-	defer resp.Body.Close()
-
 	var info struct {
 		Sub   string `json:"sub"`
 		Email string `json:"email"`
 		Name  string `json:"name"`
 		Aud   string `json:"aud"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil || info.Sub == "" {
-		middleware.WriteError(w, http.StatusUnauthorized, "Could not verify Google account")
-		return
-	}
 
-	if expectedAud := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")); expectedAud != "" && info.Aud != expectedAud {
-		middleware.WriteError(w, http.StatusUnauthorized, "Google token audience mismatch")
-		return
+	if idTok := strings.TrimSpace(req.IDToken); idTok != "" {
+		verifyURL := "https://oauth2.googleapis.com/tokeninfo?id_token=" + url.QueryEscape(idTok)
+		resp, err := client.Get(verifyURL)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			middleware.WriteError(w, http.StatusUnauthorized, "Invalid Google ID token")
+			return
+		}
+		defer resp.Body.Close()
+		if err := json.NewDecoder(resp.Body).Decode(&info); err != nil || info.Sub == "" {
+			middleware.WriteError(w, http.StatusUnauthorized, "Could not verify Google account")
+			return
+		}
+		if expectedAud := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")); expectedAud != "" && info.Aud != expectedAud {
+			middleware.WriteError(w, http.StatusUnauthorized, "Google token audience mismatch")
+			return
+		}
+	} else {
+		userInfoReq, _ := http.NewRequest(http.MethodGet, "https://www.googleapis.com/oauth2/v3/userinfo", nil)
+		userInfoReq.Header.Set("Authorization", "Bearer "+strings.TrimSpace(req.AccessToken))
+		resp, err := client.Do(userInfoReq)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			middleware.WriteError(w, http.StatusUnauthorized, "Invalid Google access token")
+			return
+		}
+		defer resp.Body.Close()
+		if err := json.NewDecoder(resp.Body).Decode(&info); err != nil || info.Sub == "" {
+			middleware.WriteError(w, http.StatusUnauthorized, "Could not verify Google account")
+			return
+		}
 	}
 
 	name := strings.TrimSpace(info.Name)
@@ -199,7 +208,7 @@ func (h *AuthHandler) GoogleSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var userID string
-	err = h.Pool.QueryRow(r.Context(), `SELECT id FROM users WHERE google_id = $1 AND is_active = TRUE`, info.Sub).Scan(&userID)
+	err := h.Pool.QueryRow(r.Context(), `SELECT id FROM users WHERE google_id = $1 AND is_active = TRUE`, info.Sub).Scan(&userID)
 	if err != nil {
 		// Create new worker account linked to Google
 		placeholderPhone := "google_" + info.Sub
@@ -223,15 +232,7 @@ func (h *AuthHandler) GoogleSignIn(w http.ResponseWriter, r *http.Request) {
 		middleware.WriteError(w, http.StatusInternalServerError, "Could not load user profile")
 		return
 	}
-	token, err := h.issueToken(u.ID)
-	if err != nil {
-		middleware.WriteError(w, http.StatusInternalServerError, "Token generation failed")
-		return
-	}
-	middleware.WriteSuccess(w, http.StatusOK, map[string]interface{}{
-		"token": token,
-		"user":  u,
-	}, "Google sign-in successful")
+	h.respondWithSession(w, r, http.StatusOK, u, "Google sign-in successful")
 }
 
 func (h *AuthHandler) GetProfile(w http.ResponseWriter, r *http.Request) {
@@ -362,12 +363,85 @@ func (h *AuthHandler) LoginWithPIN(w http.ResponseWriter, r *http.Request) {
 		middleware.WriteError(w, http.StatusInternalServerError, "Could not load user")
 		return
 	}
-	token, err := h.issueToken(u.ID)
+	h.respondWithSession(w, r, http.StatusOK, u, "PIN login successful")
+}
+
+func (h *AuthHandler) RefreshToken(w http.ResponseWriter, r *http.Request) {
+	if h.AuthRepo == nil {
+		middleware.WriteError(w, http.StatusServiceUnavailable, "Session store unavailable")
+		return
+	}
+	var req struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.RefreshToken) == "" {
+		middleware.WriteError(w, http.StatusBadRequest, "refresh_token is required")
+		return
+	}
+	userID, nextRefresh, err := h.AuthRepo.RotateSession(r.Context(), strings.TrimSpace(req.RefreshToken), r.UserAgent(), 30*24*time.Hour)
+	if err != nil {
+		middleware.WriteError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	token, err := h.issueToken(userID)
 	if err != nil {
 		middleware.WriteError(w, http.StatusInternalServerError, "Token generation failed")
 		return
 	}
-	middleware.WriteSuccess(w, http.StatusOK, map[string]interface{}{"token": token, "user": u}, "PIN login successful")
+	u, err := h.fetchUser(r, userID)
+	if err != nil {
+		middleware.WriteError(w, http.StatusUnauthorized, "User not found")
+		return
+	}
+	middleware.WriteSuccess(w, http.StatusOK, map[string]interface{}{
+		"token":         token,
+		"refresh_token": nextRefresh,
+		"user":          u,
+	}, "Token refreshed")
+}
+
+func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
+	if h.AuthRepo != nil {
+		_ = h.AuthRepo.RevokeAllUserSessions(r.Context(), middleware.GetUserID(r))
+	}
+	middleware.WriteSuccess(w, http.StatusOK, map[string]bool{"logged_out": true})
+}
+
+func (h *AuthHandler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
+	if h.AuthRepo == nil {
+		middleware.WriteError(w, http.StatusServiceUnavailable, "Session store unavailable")
+		return
+	}
+	if err := h.AuthRepo.DeactivateAccount(r.Context(), middleware.GetUserID(r)); err != nil {
+		middleware.WriteError(w, http.StatusInternalServerError, "Could not deactivate account")
+		return
+	}
+	middleware.WriteSuccess(w, http.StatusOK, map[string]bool{"deleted": true}, "Account deactivated")
+}
+
+func (h *AuthHandler) ExportMyData(w http.ResponseWriter, r *http.Request) {
+	userID := middleware.GetUserID(r)
+	u, err := h.fetchUser(r, userID)
+	if err != nil {
+		middleware.WriteError(w, http.StatusNotFound, "User not found")
+		return
+	}
+	var workCount, payCount, advCount, attCount int64
+	_ = h.Pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM work_entries WHERE user_id = $1 AND is_deleted = FALSE`, userID).Scan(&workCount)
+	_ = h.Pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM payments WHERE user_id = $1`, userID).Scan(&payCount)
+	_ = h.Pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM advances WHERE user_id = $1`, userID).Scan(&advCount)
+	_ = h.Pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM worker_attendance_logs WHERE user_id = $1`, userID).Scan(&attCount)
+
+	middleware.WriteSuccess(w, http.StatusOK, map[string]interface{}{
+		"exported_at": time.Now().UTC().Format(time.RFC3339),
+		"profile":     u,
+		"counts": map[string]int64{
+			"work_entries":    workCount,
+			"payments":        payCount,
+			"advances":        advCount,
+			"attendance_logs": attCount,
+		},
+	})
 }
 
 func (h *AuthHandler) fetchUser(r *http.Request, userID string) (models.User, error) {

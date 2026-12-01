@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/api/dio_client.dart';
+import '../core/database/local_db.dart';
 import '../core/formatters.dart';
+import '../core/services/sync_provider.dart';
 import '../core/theme.dart';
 import '../features/auth/providers/auth_provider.dart';
 import '../widgets/common_widgets.dart';
@@ -17,12 +19,22 @@ class AttendanceScreen extends ConsumerStatefulWidget {
 class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
   List<Map<String, dynamic>> _members = [];
   List<Map<String, dynamic>> _workerHistory = [];
+  List<Map<String, dynamic>> _shiftLogs = [];
+  Map<String, dynamic>? _activeShift;
+  final _siteCtrl = TextEditingController();
   bool _loading = true;
+  bool _submittingShift = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _siteCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -39,18 +51,69 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
           });
         }
       } else {
-        final res = await DioClient.instance.get('/worker/attendance');
-        final raw = DioClient.unwrap(res);
-        final list = raw is Map ? (raw['attendance'] as List<dynamic>? ?? []) : [];
+        final results = await Future.wait([
+          DioClient.instance.get('/worker/attendance'),
+          DioClient.instance.get('/v1/attendance/history'),
+        ]);
+        final rawProj = DioClient.unwrap(results[0]);
+        final projList = rawProj is Map ? (rawProj['attendance'] as List<dynamic>? ?? []) : [];
+        final rawShift = DioClient.unwrap(results[1]);
+        final shiftList = rawShift is Map ? (rawShift['logs'] as List<dynamic>? ?? []) : [];
+        final active = rawShift is Map && rawShift['active_shift'] is Map
+            ? Map<String, dynamic>.from(rawShift['active_shift'] as Map)
+            : null;
         if (mounted) {
           setState(() {
-            _workerHistory = list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+            _workerHistory = projList.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+            _shiftLogs = shiftList.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+            _activeShift = active;
             _loading = false;
           });
         }
       }
     } catch (_) {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _toggleShift() async {
+    if (_submittingShift) return;
+    setState(() => _submittingShift = true);
+    final isCheckOut = _activeShift != null;
+    final syncId = 'att_${DateTime.now().millisecondsSinceEpoch}';
+    final payload = isCheckOut
+        ? {
+            'attendance_id': _activeShift!['id']?.toString() ?? '',
+            'check_out_at': DateTime.now().toUtc().toIso8601String(),
+          }
+        : {
+            'worksite_name': _siteCtrl.text.trim(),
+            'check_in_at': DateTime.now().toUtc().toIso8601String(),
+            'client_sync_id': syncId,
+          };
+    try {
+      if (isCheckOut) {
+        await DioClient.instance.post('/v1/attendance/check-out', data: payload);
+      } else {
+        await DioClient.instance.post('/v1/attendance/check-in', data: payload);
+      }
+      _siteCtrl.clear();
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(isCheckOut ? 'Checked out! Shift hours recorded.' : 'Checked in for today.')),
+        );
+      }
+    } catch (e) {
+      await LocalDatabase.enqueueSync(isCheckOut ? 'CHECK_OUT' : 'CHECK_IN', syncId, payload);
+      await ref.read(appSyncProvider.notifier).refreshPending();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Offline: attendance queued and will sync automatically.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _submittingShift = false);
     }
   }
 
@@ -121,43 +184,133 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
                         );
                       },
                     ))
-              : (_workerHistory.isEmpty
-                  ? const Padding(
-                      padding: EdgeInsets.all(16),
-                      child: EmptyStateView(title: 'No project attendance yet', subtitle: 'Attendance marked by your contractor or supervisor appears here.'),
-                    )
-                  : ListView.builder(
-                      padding: const EdgeInsets.all(16),
-                      itemCount: _workerHistory.length,
-                      itemBuilder: (_, i) {
-                        final a = _workerHistory[i];
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: AppCard(
-                            child: Row(
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      AppCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(a['project_name'].toString(), style: const TextStyle(fontWeight: FontWeight.w800)),
-                                    Text(Formatters.dateLong(a['attendance_date']?.toString()), style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                                  ],
-                                ),
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    StatusBadge(label: a['status'].toString(), variant: a['status'] == 'present' ? 'paid' : 'pending'),
-                                    const SizedBox(height: 4),
-                                    Text(Formatters.currency(a['wage_amount'] as num?), style: const TextStyle(fontWeight: FontWeight.w700)),
-                                  ],
+                                const Text('Daily Shift Check-In / Out', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                                StatusBadge(
+                                  label: _activeShift != null ? 'Checked In' : 'Off Shift',
+                                  variant: _activeShift != null ? 'paid' : 'pending',
                                 ),
                               ],
                             ),
-                          ),
-                        );
-                      },
-                    )),
+                            const SizedBox(height: 8),
+                            if (_activeShift == null) ...[
+                              TextField(
+                                controller: _siteCtrl,
+                                decoration: const InputDecoration(
+                                  labelText: 'Worksite / Contractor (optional)',
+                                  prefixIcon: Icon(Icons.location_on_outlined),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                            ] else
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: Text(
+                                  'Active site: ${(_activeShift!['worksite_name'] ?? '').toString().isEmpty ? 'General Site' : _activeShift!['worksite_name']}',
+                                  style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                                ),
+                              ),
+                            SizedBox(
+                              width: double.infinity,
+                              child: FilledButton.icon(
+                                onPressed: _submittingShift ? null : _toggleShift,
+                                icon: Icon(_activeShift != null ? Icons.logout : Icons.login),
+                                label: Text(_submittingShift
+                                    ? 'Saving...'
+                                    : (_activeShift != null ? 'Check Out Now' : 'Check In Now')),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      if (_shiftLogs.isNotEmpty) ...[
+                        const Text('My Shift Logs', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                        const SizedBox(height: 8),
+                        ..._shiftLogs.map((s) {
+                          final hrs = (s['working_hours'] as num?)?.toDouble() ?? 0;
+                          final ot = (s['overtime_hours'] as num?)?.toDouble() ?? 0;
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: AppCard(
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        (s['worksite_name'] ?? '').toString().isEmpty ? 'Daily Shift' : s['worksite_name'].toString(),
+                                        style: const TextStyle(fontWeight: FontWeight.w800),
+                                      ),
+                                      Text(Formatters.dateLong(s['work_date']?.toString()), style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                                    ],
+                                  ),
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      StatusBadge(
+                                        label: s['status'] == 'checked_out' ? '${hrs.toStringAsFixed(1)}h' : 'Checked In',
+                                        variant: s['status'] == 'checked_out' ? 'paid' : 'pending',
+                                      ),
+                                      if (ot > 0)
+                                        Text('+${ot.toStringAsFixed(1)}h OT', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.primary)),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }),
+                        const SizedBox(height: 12),
+                      ],
+                      const Text('Project Attendance', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                      const SizedBox(height: 8),
+                      if (_workerHistory.isEmpty)
+                        const EmptyStateView(
+                          title: 'No project attendance yet',
+                          subtitle: 'Attendance marked by your contractor or supervisor appears here.',
+                        )
+                      else
+                        ..._workerHistory.map((a) => Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: AppCard(
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(a['project_name'].toString(), style: const TextStyle(fontWeight: FontWeight.w800)),
+                                        Text(Formatters.dateLong(a['attendance_date']?.toString()), style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                                      ],
+                                    ),
+                                    Column(
+                                      crossAxisAlignment: CrossAxisAlignment.end,
+                                      children: [
+                                        StatusBadge(label: a['status'].toString(), variant: a['status'] == 'present' ? 'paid' : 'pending'),
+                                        const SizedBox(height: 4),
+                                        Text(Formatters.currency(a['wage_amount'] as num?), style: const TextStyle(fontWeight: FontWeight.w700)),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )),
+                    ],
+                  ),
+                ),
     );
   }
 }

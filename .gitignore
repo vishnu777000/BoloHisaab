@@ -23,3 +23,7 @@ mobile/ios/Pods/
 # IDE
 .idea/
 .vscode/
+
+# React Dashboard build artifacts
+dashboard/node_modules/
+dashboard/dist/

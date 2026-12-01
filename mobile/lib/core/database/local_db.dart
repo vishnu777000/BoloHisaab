@@ -136,12 +136,22 @@ class LocalDatabase {
   }
 
   static Future<void> markNeedsAttention(String id, String error) async {
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      final queue = await getPendingQueue();
+      for (final item in queue) {
+        if (item['id'] == id) {
+          item['status'] = SyncStatus.needsAttention;
+          item['last_error'] = error;
+        }
+      }
+      await prefs.setString(_webQueueKey, jsonEncode(queue));
+      return;
+    }
     final database = await db;
-    await database.update(
-      'sync_queue',
-      {'status': SyncStatus.needsAttention, 'last_error': error},
-      where: 'id = ?',
-      whereArgs: [id],
+    await database.rawUpdate(
+      'UPDATE sync_queue SET status = ?, last_error = ?, retry_count = retry_count + 1 WHERE id = ?',
+      [SyncStatus.needsAttention, error, id],
     );
     await database.update(
       'local_work_entries',
@@ -150,6 +160,30 @@ class LocalDatabase {
       whereArgs: [id],
     );
   }
+
+  static Future<void> resetForRetry(String id) async {
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      final queue = await getPendingQueue();
+      for (final item in queue) {
+        if (item['id'] == id) {
+          item['status'] = SyncStatus.waitingSync;
+          item['last_error'] = '';
+        }
+      }
+      await prefs.setString(_webQueueKey, jsonEncode(queue));
+      return;
+    }
+    final database = await db;
+    await database.update(
+      'sync_queue',
+      {'status': SyncStatus.waitingSync, 'last_error': ''},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  static Future<void> discardItem(String id) => markSynced(id);
 
   static Future<int> pendingCount() async {
     if (kIsWeb) {

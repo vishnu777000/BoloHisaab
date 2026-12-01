@@ -89,6 +89,10 @@ class AppSyncNotifier extends StateNotifier<AppSyncState> {
             await DioClient.instance.post('/work-entries', data: payload);
           } else if (type == 'CREATE_PAYMENT') {
             await DioClient.instance.post('/payments', data: payload);
+          } else if (type == 'CHECK_IN') {
+            await DioClient.instance.post('/v1/attendance/check-in', data: payload);
+          } else if (type == 'CHECK_OUT') {
+            await DioClient.instance.post('/v1/attendance/check-out', data: payload);
           }
           await LocalDatabase.markSynced(id);
         } catch (e) {
@@ -103,6 +107,16 @@ class AppSyncNotifier extends StateNotifier<AppSyncState> {
       } catch (_) {}
       state = state.copyWith(isSyncing: false, pendingCount: cnt);
     }
+  }
+
+  Future<void> retryItem(String id) async {
+    await LocalDatabase.resetForRetry(id);
+    await syncNow();
+  }
+
+  Future<void> discardItem(String id) async {
+    await LocalDatabase.discardItem(id);
+    await refreshPending();
   }
 
   @override
