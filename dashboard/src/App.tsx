@@ -5,6 +5,9 @@ type Tab = 'overview' | 'workers' | 'worksites' | 'agreements' | 'verifications'
 
 export default function App() {
   const [authed, setAuthed] = useState<boolean>(!!getToken());
+  const [isRegister, setIsRegister] = useState(false);
+  const [name, setName] = useState('');
+  const [role, setRole] = useState('employer');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -70,13 +73,17 @@ export default function App() {
     if (authed && selectedOrgId) loadOrgDetails(selectedOrgId);
   }, [authed, selectedOrgId]);
 
-  async function handleLogin(e: React.FormEvent) {
+  async function handleAuth(e: React.FormEvent) {
     e.preventDefault();
     setError('');
     try {
-      const data = await apiFetch<any>('/v1/auth/login', {
+      const path = isRegister ? '/v1/auth/register' : '/v1/auth/login';
+      const payload = isRegister
+        ? { name, phone, password, role, preferred_language: 'en' }
+        : { phone, password };
+      const data = await apiFetch<any>(path, {
         method: 'POST',
-        body: JSON.stringify({ phone, password }),
+        body: JSON.stringify(payload),
       });
       setSession(data.token, data.refresh_token);
       setAuthed(true);
@@ -92,7 +99,11 @@ export default function App() {
       setSession(data.token, data.refresh_token);
       setAuthed(true);
     } catch (err: any) {
-      setError(err.message);
+      if (String(err.message).includes('404')) {
+        setError('Demo mode is disabled on this production server. Please Sign In or Create an Account (or set ENABLE_DEMO_MODE=true in Render).');
+      } else {
+        setError(err.message);
+      }
     }
   }
 
@@ -191,11 +202,28 @@ export default function App() {
           <small>Employer, Contractor &amp; Company Portal</small>
         </div>
         {error && <div className="error-box">{error}</div>}
-        <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <input placeholder="Mobile Number" value={phone} onChange={(e) => setPhone(e.target.value)} />
-          <input placeholder="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-          <button className="btn" type="submit">Sign In</button>
+        <form onSubmit={handleAuth} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {isRegister && (
+            <>
+              <input placeholder="Full Name" value={name} onChange={(e) => setName(e.target.value)} required />
+              <select value={role} onChange={(e) => setRole(e.target.value)}>
+                <option value="employer">Employer</option>
+                <option value="contractor">Contractor</option>
+                <option value="company">Company</option>
+              </select>
+            </>
+          )}
+          <input placeholder="Mobile Number (10 digits)" value={phone} onChange={(e) => setPhone(e.target.value)} required />
+          <input placeholder="Password (min 6 chars)" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+          <button className="btn" type="submit">{isRegister ? 'Create Account' : 'Sign In'}</button>
           <button className="btn-outline" type="button" onClick={handleDemo}>Explore Demo Workspace</button>
+          <button
+            type="button"
+            onClick={() => { setIsRegister(!isRegister); setError(''); }}
+            style={{ background: 'none', border: 'none', color: '#1B5E20', cursor: 'pointer', fontWeight: 700, marginTop: 4 }}
+          >
+            {isRegister ? 'Already have an account? Sign In' : 'New here? Create Employer / Contractor Account'}
+          </button>
         </form>
       </div>
     );
